@@ -1,0 +1,4 @@
+numpy>=1.26        # solo arreglos; los métodos numéricos están programados a mano
+matplotlib>=3.8    # gráficas de los experimentos
+pygame-ce>=2.5     # interfaz gráfica del juego
+pytest>=8          # pruebas unitarias
