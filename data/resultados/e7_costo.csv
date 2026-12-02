@@ -1,0 +1,7 @@
+integrador,h,pasos,us_por_paso,ms_fisica_por_frame_60fps
+Euler,1/240,1724,25.5,0.10
+Euler,1/60,433,27.5,0.03
+Euler semi-implícito,1/240,1981,26.0,0.10
+Euler semi-implícito,1/60,499,29.5,0.03
+RK4,1/240,1727,39.7,0.16
+RK4,1/60,436,43.0,0.04

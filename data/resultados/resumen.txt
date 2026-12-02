@@ -1,0 +1,7 @@
+E1: con los 12 puntos del nivel 1, el polinomio de Lagrange baja hasta y = -2.63 m (debajo del suelo); el spline queda en [2.91, 8.02] m. Longitud de arco del terreno (Simpson) = 34.602 m.
+E2: orden observado del spline ≈ 4.00 en S y ≈ 3.00 en S'.
+E3: órdenes observados Euler 1.00, Euler semi-implícito 1.00, RK4 4.02. Sin aire, RK4 con h = 1/60 coincide con la parábola exacta (error 4.0e-14 m).
+E4: el balance energía perdida = ∫k|v|³dt cierra con un residuo máximo de 9.4e-04 J/kg (de 254.8 J/kg disipados).
+E5: iteraciones para |τ − τ*| < 1e-14: Bisección 42, Regula falsi 5, Secante 4, Newton 5.
+E6: de 157 tiros que deben chocar con la aguja, sin raíces la atraviesan 0 % (h=1/240), 0 % (h=1/120), 2 % (h=1/60), 8 % (h=1/30), 23 % (h=1/20), 37 % (h=1/15); con raíces, 0 %, 0 %, 0 %, 0 %, 0 %, 1 %.
+E7: la física más cara (RK4, h=1/240) usa 0.16 ms por frame, muy por debajo de los 16.7 ms de 60 FPS.

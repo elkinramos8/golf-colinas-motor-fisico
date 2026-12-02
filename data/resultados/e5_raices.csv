@@ -1,0 +1,5 @@
+metodo,iteraciones,error_tau_s,residuo_m
+Bisección,42,1.01e-15,1.55e-14
+Regula falsi,5,2.73e-15,0.00e+00
+Secante,4,2.74e-15,0.00e+00
+Newton,5,2.76e-15,0.00e+00
