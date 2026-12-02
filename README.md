@@ -22,7 +22,7 @@
 | **Curso** | Métodos Numéricos · Trabajo Final (Guía 11) |
 | **Tema** | **Versión E: Motor Físico para Videojuego 2D (Integración + Raíces + Splines)** |
 | **Integrantes** | Quispe Mamani, Jose Gabriel · Ramos Ochochoque, Elkin Eder Brais |
-| **Entregables** | [Perfil del proyecto](entregables/) · [Reporte QA](docs/REPORTE_QA.md) · [Paper IEEE](entregables/) · [Diapositivas](entregables/) |
+| **Entregables** | [Perfil del proyecto + Reporte QA (Word)](entregables/Perfil_y_Reporte_QA_Golf_de_Colinas.docx) · [Reporte QA (md)](docs/REPORTE_QA.md) · [Paper IEEE (PDF)](entregables/Paper_IEEE_Golf_de_Colinas.pdf) · [Diapositivas (PDF)](entregables/Diapositivas_Golf_de_Colinas.pdf) |
 | **Probar rápido** | [10. Instalación y ejecución](#10-instalación-y-ejecución) · [11. Pruebas](#11-pruebas-unitarias) |
 
 ---
@@ -492,7 +492,7 @@ golf-colinas-motor-fisico/
 │   ├── REPORTE_QA.md             # Reporte de aseguramiento de calidad (entregable 2)
 │   ├── capturas/                 # capturas reales del juego
 │   └── figuras/                  # gráficas de error y convergencia
-├── entregables/                  # perfil (docx), paper IEEE (pdf), diapositivas
+├── entregables/                  # perfil + QA (docx/pdf), paper IEEE (pdf/tex), diapositivas (pdf)
 ├── experimentos/
 │   ├── experimentos.py           # E1–E7: genera figuras y tablas
 │   └── capturas.py               # capturas del juego sin ventana

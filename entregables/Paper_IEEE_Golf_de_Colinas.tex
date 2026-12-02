@@ -1,0 +1,326 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-noshorthands]{babel}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{cite}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.08}
+\renewcommand{\floatpagefraction}{0.8}
+\setcounter{topnumber}{3}
+\setcounter{totalnumber}{5}
+\graphicspath{{fig/}}
+\lstset{basicstyle=\ttfamily\scriptsize,breaklines=true,frame=single,columns=fullflexible}
+\renewcommand{\IEEEkeywordsname}{Palabras clave}
+
+\begin{document}
+
+\title{Motor F\'isico 2D para un Videojuego de Minigolf mediante Splines C\'ubicos, Integraci\'on Num\'erica RK4 y B\'usqueda de Ra\'ices para la Detecci\'on Continua de Colisiones}
+
+\author{\IEEEauthorblockN{Jose Gabriel Quispe Mamani y Elkin Eder Brais Ramos Ochochoque}
+\IEEEauthorblockA{Escuela Profesional de Ingenier\'ia de Sistemas\\
+Universidad Nacional de San Agust\'in de Arequipa, Arequipa, Per\'u}}
+
+\maketitle
+
+\begin{abstract}
+Un motor f\'isico de videojuego debe responder, en cada cuadro, d\'onde est\'a el suelo, c\'omo se mueve cada objeto y en qu\'e instante choca. Este trabajo construye desde cero un motor 2D para un minigolf, \emph{Golf de Colinas}, en el que cada pregunta la resuelve un m\'etodo num\'erico: el terreno es un spline c\'ubico natural cuyo sistema tridiagonal se resuelve con el algoritmo de Thomas; el vuelo con gravedad y arrastre cuadr\'atico, que no tiene soluci\'on cerrada, se integra con Euler, Euler semi-impl\'icito y Runge-Kutta de cuarto orden (RK4); y el instante exacto de cada choque se obtiene como la ra\'iz de una funci\'on de holgura con bisecci\'on, regula falsi, secante o Newton. Los experimentos confirman los \'ordenes te\'oricos (4.00 para el spline, 1.00 para Euler y 4.02 para RK4), cierran el balance de energ\'ia con un residuo de $9.4\times10^{-4}$~J/kg y muestran que la detecci\'on ingenua deja atravesar una cresta delgada en el 36.9\,\% de los tiros con paso $h=1/15$~s, frente a 0.6\,\% con detecci\'on continua por ra\'ices (0\,\% para $h\le1/20$). La f\'isica completa consume 0.16~ms por cuadro, muy por debajo del presupuesto de 16.7~ms para 60~FPS.
+\end{abstract}
+
+\begin{IEEEkeywords}
+spline c\'ubico, Runge-Kutta, m\'etodos de ra\'ices, detecci\'on de colisiones, motor f\'isico, videojuegos.
+\end{IEEEkeywords}
+
+\section{Introducci\'on}
+Los videojuegos con gravedad, rebotes y terrenos irregulares dependen de un \emph{motor f\'isico}: el m\'odulo que avanza el estado de los objetos a intervalos fijos de tiempo y resuelve sus contactos~\cite{millington,ericson}. Los motores comerciales ocultan esta matem\'atica detr\'as de una API; en este trabajo se hace expl\'icita, implementando en Python cada m\'etodo num\'erico sin bibliotecas de caja negra (NumPy se usa solo como contenedor de arreglos).
+
+El caso de estudio es un minigolf de vista lateral. El problema tiene tres dificultades: (1) el terreno lo define un dise\~nador con unos pocos puntos y no tiene f\'ormula, pero el motor necesita una curva suave con pendiente y curvatura; (2) el vuelo con arrastre cuadr\'atico es un sistema de EDO no lineal y acoplado sin soluci\'on anal\'itica; y (3) el motor solo observa el mundo cada $h$ segundos, por lo que un objeto r\'apido puede atravesar una colina delgada entre dos observaciones (\emph{tunneling})~\cite{ericson}.
+
+Los motores de uso extendido, como Box2D o Bullet, integran con Euler semi-impl\'icito por su estabilidad y bajo costo, y combaten el tunneling con detecci\'on continua de colisiones (CCD), por ejemplo mediante \emph{conservative advancement} o el c\'alculo del tiempo de impacto entre formas convexas~\cite{ericson,millington}. Los juegos de conducci\'on sobre colinas suelen representar el suelo con curvas param\'etricas o splines, que dan una superficie suave con derivadas continuas~\cite{deboor}. Los textos de m\'etodos num\'ericos estudian por separado la interpolaci\'on segmentaria, la integraci\'on de EDO y la b\'usqueda de ra\'ices~\cite{chapra,burden,press}; aqu\'i se muestra c\'omo encajan en un mismo problema de ingenier\'ia de software en tiempo real.
+
+La contribuci\'on es un pipeline en el que la salida de cada m\'etodo alimenta al siguiente (Spline $\rightarrow$ Integraci\'on $\rightarrow$ Ra\'ices $\rightarrow$ rebote), integrado en un juego con interfaz gr\'afica, y su validaci\'on cuantitativa: \'ordenes de convergencia, conservaci\'on y balance de energ\'ia, velocidad de convergencia de las ra\'ices y tasa de atravesamientos en funci\'on del paso.
+
+\section{Formulaci\'on matem\'atica}
+\subsection{Terreno}
+Dados $n+1$ puntos de control $(x_i,y_i)$ con $x_0<\dots<x_n$, el terreno es el spline c\'ubico natural $S(x)$ que los interpola, con $S$, $S'$ y $S''$ continuas y $S''(x_0)=S''(x_n)=0$~\cite{burden,deboor}. La normal unitaria y la curvatura con signo son
+\begin{equation}
+\mathbf{n}=\frac{(-S',\,1)}{\sqrt{1+S'^2}},\qquad \kappa=\frac{S''}{(1+S'^2)^{3/2}}.
+\end{equation}
+
+\subsection{Vuelo}
+Con estado $\mathbf{s}=[x,y,v_x,v_y]^T$, gravedad $g=9.81$~m/s$^2$ y arrastre cuadr\'atico por unidad de masa $k=0.015$~m$^{-1}$:
+\begin{equation}
+\dot x=v_x,\;\; \dot y=v_y,\;\; \dot v_x=-k\lVert\mathbf v\rVert v_x,\;\; \dot v_y=-g-k\lVert\mathbf v\rVert v_y .
+\label{eq:vuelo}
+\end{equation}
+El t\'ermino $\lVert\mathbf v\rVert$ acopla ambas componentes; para $k>0$ el sistema no tiene soluci\'on cerrada y para $k=0$ se reduce a la par\'abola, que sirve como referencia exacta.
+
+\subsection{Rodadura y despegue}
+Pegada al terreno, con rapidez tangencial $u$ y $\tan\theta=S'(x)$:
+\begin{equation}
+\dot u=-g\sin\theta-c_r g\cos\theta\,\mathrm{sign}(u)-k\,u|u|,\qquad \dot x=u\cos\theta .
+\end{equation}
+La fuerza normal por unidad de masa es $N=g\cos\theta+u^2\kappa$; si $N<0$ en una cresta, la pelota se despega y vuelve a (\ref{eq:vuelo}).
+
+\subsection{Contacto}
+La holgura (distancia con signo al suelo, medida sobre la normal) de una pelota de radio $r$ es
+\begin{equation}
+\varphi(\mathbf s)=\bigl(y-S(x)\bigr)\cos\theta-r .
+\label{eq:holgura}
+\end{equation}
+Si $\mathbf s(\tau)$ es el estado tras integrar un tiempo $\tau$ desde el inicio del paso, el instante del choque es la ra\'iz $\tau^\ast$ de $\varphi(\mathbf s(\tau))=0$. En $\tau^\ast$ la velocidad se descompone en $v_n=\mathbf v\cdot\mathbf n$ y $v_t$, y se actualiza con restituci\'on $e=0.55$ y fricci\'on $\mu=0.15$: $\mathbf v'=-e\,v_n\mathbf n+(1-\mu)v_t\mathbf t$.
+
+\section{Metodolog\'ia num\'erica e implementaci\'on}
+La Fig.~\ref{fig:pipeline} muestra c\'omo la salida de cada m\'odulo alimenta al siguiente dentro de un paso de f\'isica.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.95\textwidth]{pipeline.png}
+\caption{Pipeline del motor: el spline define el suelo y su normal; el integrador avanza el estado; si la holgura cambia de signo, un m\'etodo de ra\'ices halla el instante exacto del choque y se aplica el rebote.}
+\label{fig:pipeline}
+\end{figure*}
+
+\subsection{Spline natural y algoritmo de Thomas}
+Con $h_i=x_{i+1}-x_i$ y $M_i=S''(x_i)$, la continuidad de $S'$ conduce a
+\begin{multline}
+h_{i-1}M_{i-1}+2(h_{i-1}+h_i)M_i+h_iM_{i+1}=\\
+6\left(\tfrac{y_{i+1}-y_i}{h_i}-\tfrac{y_i-y_{i-1}}{h_{i-1}}\right),\quad i=1,\dots,n-1,
+\end{multline}
+un sistema tridiagonal de diagonal estrictamente dominante que se resuelve en $O(n)$ con eliminaci\'on hacia adelante y sustituci\'on hacia atr\'as (algoritmo de Thomas)~\cite{burden}. La Fig.~\ref{fig:terreno} justifica la elecci\'on: con los mismos 12 puntos, el polinomio de Lagrange de grado 11 desciende hasta $y=-2.63$~m (fen\'omeno de Runge), mientras el spline permanece en $[2.91,\,8.02]$~m.
+
+\begin{figure}[!tb]
+\centering
+\includegraphics[width=\columnwidth,height=0.42\textheight,keepaspectratio]{e1_terreno_spline.png}
+\caption{Arriba: spline natural frente al polinomio de Lagrange con los 12 puntos del nivel 1. Abajo: normales y curvatura obtenidas de $S'$ y $S''$.}
+\label{fig:terreno}
+\end{figure}
+
+\subsection{Integradores}
+Se implementaron Euler expl\'icito, Euler semi-impl\'icito (simpl\'ectico: actualiza primero la velocidad y con ella la posici\'on~\cite{hairergeo}) y RK4 cl\'asico~\cite{chapra,hairer}:
+\begin{equation}
+\mathbf s_{k+1}=\mathbf s_k+\tfrac{h}{6}(\mathbf k_1+2\mathbf k_2+2\mathbf k_3+\mathbf k_4).
+\end{equation}
+Para cuadratura se programaron el trapecio y Simpson 1/3 compuestos. Se usan para la longitud de arco del terreno ($\int\sqrt{1+S'^2}\,dx=34.602$~m en el nivel 1) y para el balance de energ\'ia $E(0)-E(t)=\int_0^t k\lVert\mathbf v\rVert^3\,dt$.
+
+\subsection{Detecci\'on continua de colisiones (CCD)}
+En cada paso: (i) se integra un paso completo; (ii) se muestrea $\varphi$ en $m=\lceil v_{\max}h/(r/2)\rceil\le64$ instantes, con $v_{\max}=\max(\lVert\mathbf v_0\rVert,\lVert\mathbf v_1\rVert)$, para no saltarse una cresta angosta; (iii) si $\varphi$ pasa de $\ge0$ a $<0$ en $[a,b]$, se resuelve $\varphi(\tau)=0$ con el m\'etodo elegido, re-integrando desde el inicio del paso en cada evaluaci\'on; (iv) se aplica el rebote y se integra el tiempo restante. La bisecci\'on es el m\'etodo por defecto porque su convergencia est\'a garantizada; la secante y Newton (con $\varphi'\approx(v_y-S'v_x)\cos\theta$) vuelven a la bisecci\'on si su iterado sale de $[a,b]$. La alternativa ingenua solo eval\'ua $\varphi$ al final del paso y corrige la posici\'on si es negativa.
+
+\subsection{Paso del motor}
+El Listado~\ref{lst:paso} resume un paso de f\'isica en vuelo. Cada evaluaci\'on de $\varphi$ dentro de la b\'usqueda de ra\'ices llama al integrador elegido con un subpaso $\tau$, de modo que el punto de contacto es consistente con la trayectoria integrada y no con una interpolaci\'on lineal entre cuadros.
+
+\begin{lstlisting}[caption={Un paso de f\'isica en vuelo (simplificado)},label={lst:paso}]
+def paso_vuelo(s0, dt):
+  resto = dt
+  for _ in range(8):                 # max. 8 choques por paso
+    s1 = integrar(s0, resto)         # RK4 / Euler / semi
+    ab = cambio_de_signo(s0, resto)  # muestreo de phi
+    if ab is None:
+      return s1                      # sin choque
+    tau = raiz(lambda t: phi(integrar(s0, t)), *ab)
+    sc = integrar(s0, tau)           # estado en el contacto
+    s0 = rebotar(sc, normal_spline(sc.x))
+    resto -= tau
+  return s0
+\end{lstlisting}
+
+\subsection{Arquitectura del software}
+El c\'odigo separa tres capas: \texttt{src/numerics} (m\'etodos puros), \texttt{src/fisica} (terreno y motor) y \texttt{src/ui} (Pygame). La Tabla~\ref{tab:req} resume los requerimientos que gu\'iaron el dise\~no. La interfaz permite apuntar como con una resortera, cambiar integrador, m\'etodo de ra\'ices y paso $h$, editar los puntos de control del spline con el mouse, activar una pelota ``fantasma'' sin ra\'ices y exportar la trayectoria a CSV (Fig.~\ref{fig:juego}). La calidad se controla con 39 pruebas unitarias (pytest) y un script que regenera todas las figuras con semilla fija.
+
+\begin{table}[!tb]
+\caption{Requerimientos funcionales (RF) y no funcionales (RNF)}
+\label{tab:req}
+\centering
+\begin{tabular}{p{1.15cm}p{6.4cm}}
+\toprule
+C\'odigo & Requerimiento\\
+\midrule
+RF-01 & Cargar niveles (puntos de control, inicio, hoyo) desde JSON\\
+RF-02 & Construir y editar el terreno como spline natural\\
+RF-03 & Simular el vuelo con integrador y paso $h$ elegibles\\
+RF-04 & Hallar el instante exacto de cada choque (ra\'ices)\\
+RF-05 & Rebotar, rodar, despegar en crestas y entrar al hoyo\\
+RF-06 & Mostrar trayectoria prevista, energ\'ia y datos de la ra\'iz\\
+RF-07 & Exportar trayectoria y choques (CSV) y pantalla (PNG)\\
+RNF-01 & M\'etodos num\'ericos programados sin cajas negras\\
+RNF-02 & Separaci\'on entre l\'ogica matem\'atica e interfaz\\
+RNF-03 & F\'isica $<16.7$~ms por cuadro (60~FPS)\\
+RNF-04 & Entradas inv\'alidas producen mensajes, no cierres\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!tb]
+\centering
+\includegraphics[width=\columnwidth]{04_fantasma_tunneling.png}
+\caption{Interfaz del juego con $h=1/15$~s: la pelota con ra\'ices (blanca) choca con la aguja y rebota; la pelota fantasma sin ra\'ices (morada) la atraviesa. El panel muestra el instante $\tau$, las iteraciones y el residuo de la ra\'iz.}
+\label{fig:juego}
+\end{figure}
+
+\section{Experimentos y resultados}
+\subsection{Convergencia del spline}
+Con $f(x)=\sin x$ en $[0,\pi]$ y 10 a 160 tramos, el error m\'aximo en el interior decrece con orden observado 4.00 en $S$ y 3.00 en $S'$ (Fig.~\ref{fig:spline}), de acuerdo con la teor\'ia~\cite{deboor}. Los sistemas de los tres niveles tienen $\mathrm{cond}(A)\le10.7$ y residuo $\le3.6\times10^{-15}$; en un laplaciano 1D de 4000 inc\'ognitas ($\mathrm{cond}=6.5\times10^6$) el algoritmo de Thomas mantiene un residuo relativo de $3.9\times10^{-14}$.
+
+\begin{figure}[!tb]
+\centering
+\includegraphics[width=\columnwidth]{e2_spline_convergencia.png}
+\caption{Convergencia del spline natural para $f=\sin x$: pendientes 4 en $S$ y 3 en $S'$.}
+\label{fig:spline}
+\end{figure}
+
+\subsection{Orden de los integradores}
+Se integr\'o un tiro con arrastre ($\mathbf v_0=(14,12)$~m/s) durante 2~s y se compar\'o con una referencia RK4 de paso $10^{-4}$ (Tabla~\ref{tab:orden}, Fig.~\ref{fig:orden}). Al reducir $h$ a la mitad, el error de Euler se divide entre 2 y el de RK4 entre 16. Sin arrastre, RK4 con $h=1/60$ reproduce la par\'abola exacta con error $4\times10^{-14}$~m, porque la soluci\'on es un polinomio de grado 2.
+
+\begin{table}[!tb]
+\caption{Error de posici\'on (m) en $t=2$~s con arrastre}
+\label{tab:orden}
+\centering
+\begin{tabular}{lccc}
+\toprule
+$h$ (s) & Euler & Semi-impl\'icito & RK4\\
+\midrule
+1/15  & $5.19\times10^{-1}$ & $8.81\times10^{-1}$ & $2.94\times10^{-7}$\\
+1/30  & $2.59\times10^{-1}$ & $4.39\times10^{-1}$ & $1.81\times10^{-8}$\\
+1/60  & $1.29\times10^{-1}$ & $2.19\times10^{-1}$ & $1.12\times10^{-9}$\\
+1/120 & $6.45\times10^{-2}$ & $1.10\times10^{-1}$ & $6.94\times10^{-11}$\\
+1/240 & $3.22\times10^{-2}$ & $5.47\times10^{-2}$ & $4.18\times10^{-12}$\\
+\midrule
+Orden & 1.00 & 1.00 & 4.02\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!tb]
+\centering
+\includegraphics[width=\columnwidth]{e3_convergencia_integradores.png}
+\caption{Convergencia de los integradores en el tiro con arrastre (escala log-log).}
+\label{fig:orden}
+\end{figure}
+
+\subsection{Energ\'ia}
+Sin arrastre y con $h=1/30$, Euler gana energ\'ia a raz\'on de $g^2h^2/2$ por paso y Euler semi-impl\'icito la pierde en la misma cantidad, mientras RK4 la conserva hasta el redondeo (Fig.~\ref{fig:energia}, izquierda). En un oscilador $\ddot x=-x$, en cambio, el semi-impl\'icito mantiene la energ\'ia acotada durante 50~s y Euler la hace crecer sin l\'imite: su ventaja es para movimientos oscilatorios. Con arrastre, la energ\'ia perdida coincide con la integral de la potencia disipada calculada por el trapecio: el residuo m\'aximo es $9.4\times10^{-4}$~J/kg sobre 254.8~J/kg (Fig.~\ref{fig:energia}, derecha).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{e4_energia.png}
+\caption{Izquierda: deriva de energ\'ia sin arrastre ($h=1/30$~s). Derecha: balance de energ\'ia con arrastre; la energ\'ia perdida (RK4) coincide con $\int k\lVert\mathbf v\rVert^3dt$ calculada con el trapecio.}
+\label{fig:energia}
+\end{figure*}
+
+\subsection{Instante del choque}
+Para un choque sobre suelo plano, cuyo instante anal\'itico es $t^\ast=(v_y+\sqrt{v_y^2+2gy_0})/g$, se midi\'o el n\'umero de iteraciones necesarias para $|\tau-\tau^\ast|<10^{-14}$ (Tabla~\ref{tab:raices}, Fig.~\ref{fig:raices}). Dentro del juego, con tolerancia $10^{-9}$, la bisecci\'on usa 22 iteraciones, la regula falsi 4, la secante 3 y Newton 4--5. En las pruebas unitarias, los cuatro m\'etodos reproducen el instante anal\'itico con error menor que $10^{-7}$~s.
+
+\begin{table}[!tb]
+\caption{Iteraciones para hallar el instante del choque}
+\label{tab:raices}
+\centering
+\begin{tabular}{lcc}
+\toprule
+M\'etodo & Iteraciones & $|\tau-\tau^\ast|$ (s)\\
+\midrule
+Bisecci\'on & 42 & $1.0\times10^{-15}$\\
+Regula falsi (Illinois) & 5 & $2.7\times10^{-15}$\\
+Secante & 4 & $2.7\times10^{-15}$\\
+Newton & 5 & $2.8\times10^{-15}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!tb]
+\centering
+\includegraphics[width=\columnwidth]{e5_raices_convergencia.png}
+\caption{Convergencia de los m\'etodos de ra\'ices hacia el instante del choque.}
+\label{fig:raices}
+\end{figure}
+
+\subsection{Tunneling}
+En el nivel con una cresta delgada (``la aguja'') se generaron 200 tiros aleatorios con semilla fija; 157 chocan con la aguja seg\'un una simulaci\'on de referencia ($h=1/2000$ con CCD). La Tabla~\ref{tab:tunel} muestra el porcentaje que la atraviesa con cada paso. Sin ra\'ices, la tasa crece con $h$ hasta 36.9\,\%; con CCD es 0\,\% hasta $h=1/20$ y 0.6\,\% (un tiro) con $h=1/15$: un roce tangencial con la punta, de duraci\'on menor que el espaciado del muestreo (Fig.~\ref{fig:tunel}).
+
+\begin{table}[!tb]
+\caption{Tiros que atraviesan la aguja (\%), $N=157$}
+\label{tab:tunel}
+\centering
+\begin{tabular}{lcccccc}
+\toprule
+$h$ (s) & 1/240 & 1/120 & 1/60 & 1/30 & 1/20 & 1/15\\
+\midrule
+Sin ra\'ices & 0 & 0 & 1.9 & 8.3 & 22.9 & 36.9\\
+Con ra\'ices & 0 & 0 & 0 & 0 & 0 & 0.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{e6_tunneling.png}
+\caption{Izquierda: porcentaje de tiros que atraviesan la aguja en funci\'on de $h$. Derecha: el mismo tiro con $h=1/15$~s; sin ra\'ices la trayectoria salta la aguja entre dos pasos.}
+\label{fig:tunel}
+\end{figure*}
+
+\subsection{Validaci\'on del rebote y del juego completo}
+La Tabla~\ref{tab:integracion} resume las pruebas de integraci\'on del motor. Una ca\'ida vertical sobre suelo plano con $e=0.8$ produce alturas sucesivas en raz\'on $h_2/h_1=0.64=e^2$ (error menor que 0.01); con RK4 la holgura m\'inima durante el vuelo nunca baja de $-10^{-6}$~m, es decir, la pelota no penetra el suelo; y un tiro de $(16,6)$~m/s en el nivel 1 termina en el hoyo tras tres rebotes y una fase de rodadura (Fig.~\ref{fig:vuelo}).
+
+\begin{table}[!tb]
+\caption{Pruebas de integraci\'on del motor}
+\label{tab:integracion}
+\centering
+\begin{tabular}{p{3.6cm}p{3.9cm}}
+\toprule
+Prueba & Resultado\\
+\midrule
+Instante de choque vs. anal\'itico & error $<10^{-7}$~s (4 m\'etodos)\\
+Holgura m\'inima, $h=1/30$ & $\ge -10^{-6}$~m (no penetra)\\
+Altura de rebote, $e=0.8$ & $h_2/h_1=0.64\pm0.01$\\
+Energ\'ia sin aire hasta el choque & $|E-E_0|<10^{-6}$~J/kg\\
+Tiro $(16,6)$ en el nivel 1 & hoyo en 5.30~s, 3 choques\\
+Nivel corrupto (JSON inv\'alido) & mensaje y nivel de respaldo\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!tb]
+\centering
+\includegraphics[width=\columnwidth]{02_vuelo_rebotes.png}
+\caption{Tiro en el nivel 1: estela (amarillo), choques hallados por bisecci\'on (rojo) y transici\'on a rodadura.}
+\label{fig:vuelo}
+\end{figure}
+
+\subsection{Costo computacional}
+Con $h=1/240$~s, un paso cuesta 25.5~$\mu$s con Euler y 39.7~$\mu$s con RK4, incluida la detecci\'on de choques. La f\'isica de un cuadro a 60~FPS toma entonces 0.10~ms y 0.16~ms, menos del 1\,\% del presupuesto de 16.7~ms. RK4 cuesta 1.5 veces lo que Euler y reduce el error unas $8\times10^{9}$ veces.
+
+\section{Discusi\'on}
+\subsection{Elecci\'on del paso}
+El paso de f\'isica controla dos errores distintos. El de truncamiento del integrador decrece como $h$ (Euler) o $h^4$ (RK4); el de detecci\'on, en el m\'etodo ingenuo, crece con el desplazamiento por paso $\lVert\mathbf v\rVert h$ comparado con el ancho de los obst\'aculos. Con RK4 y $h=1/240$~s el primero es despreciable ($\sim10^{-12}$~m) y la CCD elimina el segundo, a un costo de 0.16~ms por cuadro. Por eso $h=1/240$ es el valor por defecto, y el juego permite subirlo hasta $1/15$ con fines did\'acticos: con ese paso la trayectoria de Euler se aleja visiblemente de la de RK4 y la pelota fantasma atraviesa la aguja.
+
+\subsection{Robustez frente a rapidez en las ra\'ices}
+En un juego, una ra\'iz que no converge es peor que una ra\'iz lenta: deja la pelota dentro del suelo. La bisecci\'on usa m\'as iteraciones, pero cada una cuesta un subpaso del integrador (unos microsegundos), y nunca sale del intervalo. La secante y Newton convergen en 3 a 5 iteraciones, pero pueden extrapolar fuera de $[a,b]$ cuando $\varphi$ es casi plana (contactos rasantes). La estrategia h\'ibrida implementada, con la secante o Newton y respaldo de bisecci\'on, conserva ambas ventajas, en la l\'inea de los m\'etodos combinados recomendados en~\cite{press}.
+
+\subsection{Limitaciones}
+La holgura (\ref{eq:holgura}) se mide sobre la tangente local: es exacta en suelo recto y una buena aproximaci\'on cuando el radio de curvatura del terreno supera al de la pelota. El muestreo de la CCD puede perder contactos m\'as breves que su espaciado (0.6\,\% de los tiros con $h=1/15$). El spline natural fija $S''=0$ en los bordes, lo que limita el control de la pendiente en los extremos del nivel.
+
+\section{Conclusiones y trabajo futuro}
+Los tres m\'etodos son interdependientes: el spline provee el suelo, su normal y su curvatura; la integraci\'on mueve la pelota donde no hay soluci\'on exacta; y las ra\'ices determinan cu\'ando aplicar la normal. Sin la b\'usqueda de ra\'ices, hasta el 36.9\,\% de los tiros atraviesa una cresta delgada.
+
+El orden del m\'etodo pesa m\'as que su costo: RK4 cuesta 1.5 veces lo que Euler y da un error miles de millones de veces menor. Entre las ra\'ices, la bisecci\'on es la m\'as lenta (42 iteraciones frente a 4), pero su convergencia garantizada la hace la opci\'on segura; combinarla como respaldo de la secante une rapidez y robustez.
+
+La validaci\'on contra soluciones conocidas (par\'abola, altura de rebote $e^2$, conservaci\'on y balance de energ\'ia, \'ordenes te\'oricos) verifica que el motor resuelve bien sus ecuaciones. Como trabajo futuro se proponen un paso adaptativo (RKF45), un muestreo de la holgura guiado por la curvatura para eliminar los roces tangenciales, la distancia exacta a la curva y varios cuerpos con colisiones entre ellos.
+
+\section*{Declaraci\'on de uso de inteligencia artificial}
+Se utiliz\'o Claude (Anthropic) como apoyo en la ideaci\'on de la mec\'anica del juego, la revisi\'on y depuraci\'on del c\'odigo, el an\'alisis de los resultados y la correcci\'on de estilo del texto. Los m\'etodos y resultados fueron verificados por los autores con las pruebas y experimentos descritos.
+
+\begin{thebibliography}{9}
+\bibitem{chapra} S. C. Chapra and R. P. Canale, \emph{Numerical Methods for Engineers}, 8th ed. New York, NY, USA: McGraw-Hill, 2021.
+\bibitem{burden} R. L. Burden, J. D. Faires, and A. M. Burden, \emph{Numerical Analysis}, 10th ed. Boston, MA, USA: Cengage Learning, 2016.
+\bibitem{deboor} C. de Boor, \emph{A Practical Guide to Splines}, rev. ed. New York, NY, USA: Springer, 2001.
+\bibitem{hairer} E. Hairer, S. P. N{\o}rsett, and G. Wanner, \emph{Solving Ordinary Differential Equations I: Nonstiff Problems}, 2nd ed. Berlin, Germany: Springer, 1993.
+\bibitem{hairergeo} E. Hairer, C. Lubich, and G. Wanner, \emph{Geometric Numerical Integration}, 2nd ed. Berlin, Germany: Springer, 2006.
+\bibitem{ericson} C. Ericson, \emph{Real-Time Collision Detection}. San Francisco, CA, USA: Morgan Kaufmann, 2005.
+\bibitem{millington} I. Millington, \emph{Game Physics Engine Development}, 2nd ed. Burlington, MA, USA: Morgan Kaufmann, 2010.
+\bibitem{press} W. H. Press, S. A. Teukolsky, W. T. Vetterling, and B. P. Flannery, \emph{Numerical Recipes: The Art of Scientific Computing}, 3rd ed. Cambridge, U.K.: Cambridge Univ. Press, 2007.
+\end{thebibliography}
+
+\end{document}
